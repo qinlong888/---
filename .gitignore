@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Environment
+.env
+.env.local
+
+# API配置（包含敏感信息）
+.api_config
+.db_connections
+
+# Models（模型文件较大）
+models/
+
+# Data
+data/
+*.db
+*.sqlite
+
+# Streamlit
+.streamlit/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
