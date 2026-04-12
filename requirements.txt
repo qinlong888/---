@@ -1,40 +1,40 @@
-# 智能问数系统 - Python依赖清单
+# Python Dependencies for Intelligent Query System
 
-# Web框架
+# Web Framework
 streamlit>=1.28.0
 
-# 深度学习框架
+# Deep Learning Framework
 torch>=2.0.0
 torchvision>=0.15.0
 torchaudio>=2.0.0
 
-# Transformers (HuggingFace模型加载)
+# Transformers (HuggingFace)
 transformers>=4.36.0
 accelerate>=0.25.0
 
-# 嵌入模型和向量存储
+# Embedding Models and Vector Storage
 sentence-transformers>=2.2.0
 faiss-cpu>=1.7.4
 
-# ModelScope SDK (模型下载)
+# ModelScope SDK
 modelscope>=1.11.0
 
-# HuggingFace Hub (备用模型下载)
+# HuggingFace Hub
 huggingface-hub>=0.19.0
 
-# 文档解析
+# Document Parsing
 PyPDF2>=3.0.0
 python-docx>=0.8.11
 
-# 数据库
+# Database
 pymysql>=1.1.0
 SQLAlchemy>=2.0.0
 
-# 数据处理
+# Data Processing
 numpy>=1.24.0
 pandas>=2.0.0
 
-# 工具
+# Utilities
 pyyaml>=6.0
 python-dotenv>=1.0.0
 httpx>=0.25.0

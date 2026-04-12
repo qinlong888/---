@@ -1,158 +1,166 @@
-# TASK - 智能问数系统
+# TASK - 智能问数系统（v3.0 重构版）
 
-## 任务列表
+## 任务总览
 
-### Phase 1: 项目初始化
-- [ ] 创建项目目录结构
-- [ ] 创建config/settings.py配置模块
-- [ ] 创建requirements.txt
-
-### Phase 2: 基础设施层
-- [ ] 实现LLM引擎 (src/llm/engine.py)
-- [ ] 实现Embedding嵌入模块 (src/embedding/embedder.py)
-- [ ] 实现FAISS向量存储 (src/vectorstore/faiss_store.py)
-- [ ] 实现文档解析 (src/document/parser.py)
-- [ ] 实现数据库连接 (src/database/connector.py)
-
-### Phase 3: 服务层
-- [ ] 实现对话服务 (src/services/chat.py)
-- [ ] 实现文档问答服务 (src/services/doc_qa.py)
-- [ ] 实现数据库问答服务 (src/services/db_qa.py)
-
-### Phase 4: Web界面
-- [ ] 创建主入口 (app.py)
-- [ ] 创建智能对话页面 (pages/1_💬_智能对话.py)
-- [ ] 创建文档问答页面 (pages/2_📄_文档问答.py)
-- [ ] 创建数据库问答页面 (pages/3_🗄️_数据库问答.py)
-- [ ] 创建模型管理功能
-
-### Phase 5: 工具脚本
-- [ ] 创建模型下载脚本 (scripts/download_model.py)
-- [ ] 创建初始化脚本 (scripts/init_project.py)
+| # | 任务 | 状态 | 依赖 |
+|---|------|------|------|
+| T1 | 修复本地模型无响应问题 | ✅ 完成 | 无 |
+| T2 | 恢复数据库管理页面 | ✅ 完成 | 无 |
+| T3 | 增加Ollama引擎支持 | ✅ 完成 | 无 |
+| T4 | 实现流式输出 | ✅ 完成 | T3 |
+| T5 | 实现中断控制按钮 | ✅ 完成 | T4 |
+| T6 | 更新设计文档 | ✅ 完成 | T1-T5 |
+| T7 | 重构db_qa.py消除代码冗余 | ✅ 完成 | T4 |
+| T8 | 重构增强验证模式 | ✅ 完成 | T7 |
+| T9 | 修复状态管理Bug | ✅ 完成 | T5 |
+| T10 | 修复UI布局问题 | ✅ 完成 | T9 |
+| T11 | 优化数据库连接器 | ✅ 完成 | T2 |
+| T12 | 优化session_state管理 | ✅ 完成 | T9 |
+| T13 | 清理chat.py冗余代码 | ✅ 完成 | T6 |
+| T14 | 更新v3.0技术文档 | ✅ 完成 | T7-T13 |
 
 ---
 
-## 任务详细说明
+## T7: 重构db_qa.py消除代码冗余
 
-### T1: 项目目录结构
+**输入契约**：流式/非流式查询方法80%重复代码
+**输出契约**：抽取公共方法，消除重复
 
-```
-智能问数-小模型版本/
-├── app.py                      # Streamlit主入口
-├── requirements.txt            # 依赖清单
-├── config/
-│   ├── __init__.py
-│   └── settings.py            # 配置管理
-├── models/                    # 模型文件目录
-│   └── .gitkeep
-├── src/
-│   ├── __init__.py
-│   ├── llm/
-│   │   ├── __init__.py
-│   │   └── engine.py          # LLM引擎
-│   ├── embedding/
-│   │   ├── __init__.py
-│   │   └── embedder.py        # 向量嵌入
-│   ├── vectorstore/
-│   │   ├── __init__.py
-│   │   └── faiss_store.py     # FAISS向量库
-│   ├── document/
-│   │   ├── __init__.py
-│   │   └── parser.py          # 文档解析
-│   ├── database/
-│   │   ├── __init__.py
-│   │   └── connector.py       # 数据库连接
-│   └── services/
-│       ├── __init__.py
-│       ├── chat.py            # 对话服务
-│       ├── doc_qa.py          # 文档问答服务
-│       └── db_qa.py           # 数据库问答服务
-├── pages/
-│   ├── 1_💬_智能对话.py
-│   ├── 2_📄_文档问答.py
-│   └── 3_🗄️_数据库问答.py
-├── data/
-│   ├── documents/             # 上传文档
-│   ├── vectors/               # 向量索引
-│   └── history/               # 对话历史
-├── scripts/
-│   ├── download_model.py     # 模型下载脚本
-│   └── init_project.py       # 项目初始化脚本
-└── docs/
-    └── 智能问数系统/
-        ├── ALIGNMENT_智能问数系统.md
-        ├── CONSENSUS_智能问数系统.md
-        ├── DESIGN_智能问数系统.md
-        └── TASK_智能问数系统.md
-```
+**实现方案**：
+- 抽取 `_stream_engine_call()` 统一流式引擎调用
+- 抽取 `_stream_generate_sql()` 流式SQL生成
+- 抽取 `_stream_generate_answer()` 流式回答生成
+- 普通模式和增强模式复用公共方法
 
-### T2: 配置模块
-
-- 预置5个小模型配置（ModelScope ID、GGUF文件名、推荐参数）
-- 数据库默认配置
-- 向量嵌入模型配置
-
-### T3: LLM引擎
-
-- 使用llama-cpp-python加载GGUF模型
-- 支持流式输出（生成器）
-- 支持对话历史管理
-- 线程数和上下文大小可配置
-
-### T4: Embedding嵌入
-
-- 使用sentence-transformers
-- 支持多语言（小模型推荐paraphrase-multilingual-MiniLM-L12-v2）
-- 支持批量向量化
-
-### T5: FAISS向量存储
-
-- 文本-向量映射存储
-- 相似度检索
-- 持久化存储（索引保存/加载）
-
-### T6: 文档解析
-
-- 支持PDF/DOCX/TXT解析
-- 文本分块处理（chunk_size/overlap可配置）
-- 支持大文档分段处理
-
-### T7: 数据库连接
-
-- MySQL连接配置
-- Schema信息获取
-- 自然语言转SQL（通过LLM）
-
-### T8: 服务层
-
-- ChatService: 对话管理
-- DocQA: RAG问答
-- DBQA: NL2SQL问答
-
-### T9: Web界面
-
-- Streamlit多页面应用
-- 模型状态显示
-- 会话管理
-- 错误提示
+**验收标准**：
+- 无重复的引擎调用代码
+- 普通模式和增强模式共享SQL生成和回答生成逻辑
 
 ---
 
-## 验收标准
+## T8: 重构增强验证模式
 
-### 功能验收
-- [ ] 能加载并切换不同GGUF模型
-- [ ] 智能对话支持多轮流式输出
-- [ ] 文档问答能上传PDF并基于内容问答
-- [ ] 数据库问答能连接MySQL并查询
-- [ ] 模型管理能显示和切换模型
+**输入契约**：验证模式检索精度不足，仅单表检索
+**输出契约**：多表联合检索 + 数据试探分析 + 相关性排序
 
-### 性能验收
-- [ ] 0.5B模型首次响应 < 5秒
-- [ ] 内存占用 < 4GB
-- [ ] 文档解析 < 10秒（10MB以内）
+**实现方案**：
+- 实现 `_detect_relevant_tables()` 相关表检测算法
+  - 表名/字段名关键词匹配评分
+  - 按相关性评分排序
+- 实现 `_probe_table_data()` 数据试探分析
+  - 数值列：MIN/MAX/AVG统计
+  - 文本列：DISTINCT值域
+  - 日期列：时间范围
+- 将试探数据注入Schema信息，增强LLM理解
+- NL2SQL提示词中添加相关表提示
+- 验证失败时自动重试（最多2次）
 
-### 易用性验收
-- [ ] pip install后可直接运行
-- [ ] 提供模型下载脚本
-- [ ] 零配置或最小配置
+**验收标准**：
+- 问题能自动匹配相关表
+- 增强模式下先进行数据试探
+- 多表问题能生成JOIN查询
+- 验证失败能自动修正重试
+
+---
+
+## T9: 修复状态管理Bug
+
+**输入契约**：回答完成后仍显示"模型还在思考中"
+**输出契约**：回答完成后状态正确重置
+
+**实现方案**：
+- 添加 `generation_start_time` 记录生成开始时间
+- `GENERATION_TIMEOUT=180s` 超时自动重置
+- `_check_stale_generation_state()` 检查过期状态
+- `_sync_model_state()` 同步模型状态一致性
+- `finally` 块中完整重置所有生成状态
+
+**验收标准**：
+- 回答完成后不再显示"思考中"
+- 超时后状态自动恢复
+- 模型卸载后状态自动同步
+
+---
+
+## T10: 修复UI布局问题
+
+**输入契约**：回答显示位置错误，输入框遮挡消息
+**输出契约**：消息正确显示，输入框不遮挡内容
+
+**实现方案**：
+- 添加 `padding-bottom: 100px` 防止消息被输入框遮挡
+- 使用 `st.container()` 分离可展开区域
+- 优化CSS选择器确保布局正确
+
+**验收标准**：
+- 消息不被输入框遮挡
+- 回答显示在正确位置
+- 验证记录和思考过程可折叠展开
+
+---
+
+## T11: 优化数据库连接器
+
+**输入契约**：连接断开后无重连机制
+**输出契约**：自动重连 + 超时控制
+
+**实现方案**：
+- 实现 `_ensure_connection()` 自动重连（3次重试 + 1秒间隔）
+- 添加 `connect_timeout=10s` / `read_timeout=30s` / `write_timeout=30s`
+- 所有查询方法使用 `_ensure_connection()` 替代 `is_connected()` 检查
+- SQL执行失败后重置连接
+
+**验收标准**：
+- 连接断开后自动重连
+- 重连失败给出明确错误信息
+- 查询超时不会无限阻塞
+
+---
+
+## T12: 优化session_state管理
+
+**输入契约**：无状态一致性检查
+**输出契约**：自动同步 + 异常恢复
+
+**实现方案**：
+- 添加 `generation_start_time` 状态变量
+- 实现 `_sync_model_state()` 同步模型状态
+- 实现 `_check_stale_generation_state()` 检查过期状态
+- 每次 `init_session_state()` 自动执行检查
+
+**验收标准**：
+- 模型卸载后状态自动同步
+- 生成超时后状态自动恢复
+- 无残留的异常状态
+
+---
+
+## T13: 清理chat.py冗余代码
+
+**输入契约**：6个未使用的占位符函数
+**输出契约**：仅保留2个核心函数
+
+**实现方案**：
+- 删除 `render_thinking_placeholder` 等6个未使用函数
+- 保留 `render_message` 和 `render_messages`
+- 添加思考过程内容 `max-height: 400px` 限制
+- 添加函数级注释
+
+**验收标准**：
+- 无未使用的函数
+- 所有函数有完整注释
+- 思考过程长内容可滚动
+
+---
+
+## T14: 更新v3.0技术文档
+
+**输入契约**：文档与v3.0代码不一致
+**输出契约**：文档反映当前系统架构和变更
+
+**实现方案**：
+- 更新 DESIGN 文档（重构变更、增强验证、状态管理、连接优化）
+- 更新 TASK 文档（新增任务T7-T14）
+- 记录所有变更项和验收标准
+
+**验收标准**：文档与代码一致，反映v3.0重构状态

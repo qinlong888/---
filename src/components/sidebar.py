@@ -1,17 +1,22 @@
 """
-侧边栏组件模块
-包含模型管理、数据库连接、问答设置的UI组件
+侧边栏组件模块（v4.0 架构优化版）
+包含模型管理（本地/API/Ollama）、数据库连接、问答设置的UI组件
+
+v4.0 优化要点：
+1. Ollama配置持久化：保存Ollama地址和模型选择
+2. 数据库连接UI优化：更清晰的布局和交互
+3. 代码结构精简：减少重复逻辑
 """
 
 import streamlit as st
 from config import MODELS_CONFIG, DB_CONFIG, CHAT_CONFIG, MODELS_DIR
 from src.utils.config_manager import (
     load_db_connections, save_db_connections, delete_db_connection,
-    load_api_config, save_api_config
+    load_api_config, save_api_config, load_ollama_config, save_ollama_config
 )
 from src.utils.model_helper import (
     get_model_manager, get_available_models,
-    load_local_model, load_api_model, unload_model, get_model_status
+    load_local_model, load_api_model, load_ollama_model, unload_model, get_model_status
 )
 
 
@@ -22,8 +27,12 @@ def render_sidebar():
 
         engine_type = st.radio(
             "推理模式",
-            options=["local", "api"],
-            format_func=lambda x: "🖥️ 本地模型" if x == "local" else "☁️ API调用",
+            options=["local", "ollama", "api"],
+            format_func=lambda x: {
+                "local": "🖥️ 本地模型",
+                "ollama": "🦙 Ollama",
+                "api": "☁️ API调用",
+            }[x],
             horizontal=True,
             key="engine_type_radio",
         )
@@ -32,6 +41,8 @@ def render_sidebar():
 
         if engine_type == "local":
             _render_local_model_section()
+        elif engine_type == "ollama":
+            _render_ollama_section()
         else:
             _render_api_model_section()
 
@@ -53,7 +64,7 @@ def render_sidebar():
 
 
 def _render_local_model_section():
-    """渲染本地模型选择区域"""
+    """渲染本地模型选择区域（transformers格式）"""
     available_models = get_available_models()
 
     if available_models:
@@ -81,7 +92,7 @@ def _render_local_model_section():
                 st.rerun()
     else:
         st.warning("⚠️ 未检测到本地模型")
-        st.info("请先下载模型到 `models/` 目录")
+        st.info("请先下载模型到 `models/` 目录，或使用Ollama/API模式")
 
     with st.expander("📋 所有预置模型"):
         for key, cfg in MODELS_CONFIG.items():
@@ -91,9 +102,76 @@ def _render_local_model_section():
             st.markdown(f"{status} **{cfg['name']}** - {cfg['size_display']}")
 
 
+def _render_ollama_section():
+    """渲染Ollama模型选择区域（带配置持久化）"""
+    from src.llm.ollama_engine import OllamaEngine
+
+    saved_config = load_ollama_config()
+    saved_ollama_url = saved_config.get("base_url", "http://localhost:11434")
+    saved_ollama_model = saved_config.get("model", "")
+
+    ollama_url = st.text_input(
+        "Ollama地址",
+        value=saved_ollama_url,
+        help="Ollama服务地址，默认 http://localhost:11434",
+    )
+
+    col_test, col_refresh = st.columns(2)
+    with col_test:
+        if st.button("🔗 测试连接", use_container_width=True):
+            ok, msg = OllamaEngine.test_connection(ollama_url)
+            if ok:
+                st.success(msg)
+            else:
+                st.error(msg)
+    with col_refresh:
+        if st.button("🔄 刷新模型", use_container_width=True):
+            st.session_state.ollama_models_cache = None
+            st.rerun()
+
+    models = st.session_state.get("ollama_models_cache", None)
+    if models is None:
+        models = OllamaEngine.list_models(ollama_url)
+        st.session_state.ollama_models_cache = models
+
+    if models:
+        model_options = {
+            f"{m['name']} ({m['size']}) - {m.get('family', '')}": m["name"]
+            for m in models
+        }
+
+        default_idx = 0
+        if saved_ollama_model:
+            keys = list(model_options.values())
+            if saved_ollama_model in keys:
+                default_idx = keys.index(saved_ollama_model)
+        else:
+            model_status = get_model_status()
+            if model_status.get("engine_type") == "ollama" and model_status.get("model_key"):
+                keys = list(model_options.values())
+                if model_status["model_key"] in keys:
+                    default_idx = keys.index(model_status["model_key"])
+
+        selected_display = st.selectbox(
+            "选择模型",
+            options=list(model_options.keys()),
+            index=default_idx,
+        )
+        selected_model = model_options[selected_display]
+
+        if st.button("🚀 连接Ollama模型", type="primary", use_container_width=True):
+            save_ollama_config(ollama_url, selected_model)
+            if load_ollama_model(ollama_url, selected_model):
+                st.rerun()
+    else:
+        st.info("💡 未检测到Ollama模型，请先安装模型：")
+        st.code("ollama pull qwen2.5:0.5b", language="bash")
+        st.markdown("推荐模型：`qwen2.5:0.5b` `qwen2.5:1.5b` `qwen2.5:3b`")
+
+
 def _render_api_model_section():
     """渲染API模型选择区域"""
-    from src.llm.api_engine import SILICONFLOW_MODELS, SILICONFLOW_BASE_URL, MODEL_CATEGORIES
+    from src.llm.api_models import SILICONFLOW_MODELS, SILICONFLOW_BASE_URL, MODEL_CATEGORIES
 
     saved_config = load_api_config()
     saved_api_key = saved_config.get("api_key", "")
@@ -209,6 +287,8 @@ def _render_model_status_section():
                 pass
         elif model_status["engine_type"] == "api":
             st.success(f"✅ API: {model_status['model_key']}")
+        elif model_status["engine_type"] == "ollama":
+            st.success(f"✅ Ollama: {model_status['model_key']}")
 
         if st.button("🔄 卸载模型", use_container_width=True):
             unload_model()
@@ -224,22 +304,51 @@ def _render_database_section() -> bool:
     saved_connections = load_db_connections()
     db_connected = st.session_state.get("db_connected", False)
 
+    if db_connected:
+        st.success("✅ 数据库已连接")
+
+        tables = st.session_state.db_qa_service.get_tables()
+        if tables:
+            with st.expander(f"📋 数据表 ({len(tables)})", expanded=False):
+                cols = st.columns(3)
+                for i, table in enumerate(tables):
+                    cols[i % 3].markdown(f"- `{table}`")
+
+        col1, col2 = st.columns(2)
+        with col1:
+            if st.button("🔄 刷新表列表", use_container_width=True, key="refresh_tables"):
+                st.rerun()
+        with col2:
+            if st.button("🔌 断开连接", use_container_width=True, key="disconnect_btn"):
+                st.session_state.db_qa_service.disconnect()
+                st.session_state.db_connected = False
+                st.rerun()
+
+        return db_connected
+
     if saved_connections:
+        st.subheader("📚 已保存的连接")
         conn_names = list(saved_connections.keys())
+
         selected_conn = st.selectbox(
-            "已保存的连接",
-            options=["- 选择连接 -"] + conn_names,
+            "选择已保存的连接",
+            options=["-- 请选择 --"] + conn_names,
             index=0,
             key="saved_conn_select"
         )
 
-        if selected_conn != "- 选择连接 -":
+        if selected_conn != "-- 请选择 --":
             conn_data = saved_connections[selected_conn]
 
-            col1, col2 = st.columns(2)
+            with st.container():
+                st.caption(f"📍 **地址**: {conn_data['host']}:{conn_data['port']}")
+                st.caption(f"🗄️ **数据库**: {conn_data['database']}")
+                st.caption(f"👤 **用户**: {conn_data['user']}")
+
+            col1, col2, col3 = st.columns(3)
             with col1:
-                if st.button("🔗 使用此连接", type="primary", use_container_width=True):
-                    with st.spinner("正在连接数据库..."):
+                if st.button("🔗 连接", type="primary", use_container_width=True, key="use_saved_conn"):
+                    with st.spinner("正在连接..."):
                         success = st.session_state.db_qa_service.connect_db(
                             host=conn_data["host"],
                             port=int(conn_data["port"]),
@@ -249,38 +358,64 @@ def _render_database_section() -> bool:
                         )
                         if success:
                             st.session_state.db_connected = True
-                            st.success("数据库连接成功")
+                            st.success("✅ 连接成功！")
                             st.rerun()
                         else:
-                            st.error("数据库连接失败，请检查配置")
+                            st.error("❌ 连接失败，请检查配置")
             with col2:
-                if st.button("🗑️ 删除", use_container_width=True):
+                if st.button("✏️ 编辑", use_container_width=True, key="edit_saved_conn"):
+                    st.session_state.editing_conn = selected_conn
+                    st.rerun()
+            with col3:
+                if st.button("🗑️", use_container_width=True, key="del_saved_conn", help="删除此连接"):
                     delete_db_connection(selected_conn)
+                    st.toast(f"已删除: {selected_conn}")
                     st.rerun()
 
-            st.divider()
-            st.subheader("或新建连接")
-        else:
-            db_host = st.text_input("主机", value=DB_CONFIG["host"])
-            db_port = st.number_input("端口", value=DB_CONFIG["port"], min_value=1, max_value=65535)
-            db_user = st.text_input("用户名", value=DB_CONFIG["user"])
-            db_password = st.text_input("密码", value=DB_CONFIG["password"], type="password")
-            db_database = st.text_input("数据库名", value=DB_CONFIG["database"])
+        st.divider()
+
+    editing_conn = st.session_state.pop("editing_conn", None)
+
+    if editing_conn and editing_conn in saved_connections:
+        st.subheader(f"✏️ 编辑连接: {editing_conn}")
+        conn_data = saved_connections[editing_conn]
+        default_host = conn_data["host"]
+        default_port = conn_data["port"]
+        default_user = conn_data["user"]
+        default_password = conn_data["password"]
+        default_database = conn_data["database"]
+        default_name = editing_conn
     else:
-        db_host = st.text_input("主机", value=DB_CONFIG["host"])
-        db_port = st.number_input("端口", value=DB_CONFIG["port"], min_value=1, max_value=65535)
-        db_user = st.text_input("用户名", value=DB_CONFIG["user"])
-        db_password = st.text_input("密码", value=DB_CONFIG["password"], type="password")
-        db_database = st.text_input("数据库名", value=DB_CONFIG["database"])
+        st.subheader("➕ 新建连接")
+        default_host = DB_CONFIG["host"]
+        default_port = DB_CONFIG["port"]
+        default_user = DB_CONFIG["user"]
+        default_password = DB_CONFIG["password"]
+        default_database = DB_CONFIG["database"]
+        default_name = ""
 
-    if not db_connected:
-        conn_name_input = st.text_input("连接名称（可选）", placeholder="例如：生产环境、测试库")
+    db_host = st.text_input("主机地址", value=default_host, placeholder="localhost 或 IP地址", key="db_host_input")
+    db_port = st.number_input("端口", value=default_port, min_value=1, max_value=65535, key="db_port_input")
+    db_user = st.text_input("用户名", value=default_user, key="db_user_input")
+    db_password = st.text_input("密码", value=default_password, type="password", key="db_password_input")
+    db_database = st.text_input("数据库名", value=default_database, key="db_database_input")
 
-        if st.button("🔗 连接并保存", type="primary", use_container_width=True):
+    conn_name_input = st.text_input(
+        "连接名称（保存用）",
+        value=default_name,
+        placeholder="如：生产环境、测试库",
+        key="conn_name_input"
+    )
+
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("🔗 连接并保存", type="primary", use_container_width=True, key="new_conn_btn"):
             if not db_database:
                 st.error("请输入数据库名")
+            elif not db_host:
+                st.error("请输入主机地址")
             else:
-                with st.spinner("正在连接数据库..."):
+                with st.spinner("正在连接..."):
                     success = st.session_state.db_qa_service.connect_db(
                         host=db_host,
                         port=int(db_port),
@@ -290,7 +425,7 @@ def _render_database_section() -> bool:
                     )
                     if success:
                         st.session_state.db_connected = True
-                        st.success("数据库连接成功")
+                        st.success("✅ 连接成功！")
 
                         if conn_name_input.strip():
                             connections = load_db_connections()
@@ -302,24 +437,33 @@ def _render_database_section() -> bool:
                                 "database": db_database,
                             }
                             save_db_connections(connections)
-                            st.toast(f"连接已保存为：{conn_name_input.strip()}")
+                            st.toast(f"💾 已保存: {conn_name_input.strip()}")
 
                         st.rerun()
                     else:
-                        st.error("数据库连接失败，请检查配置")
-    else:
-        st.success("✅ 数据库已连接")
-
-        tables = st.session_state.db_qa_service.get_tables()
-        if tables:
-            with st.expander(f"📋 数据表 ({len(tables)})"):
-                for table in tables:
-                    st.markdown(f"- `{table}`")
-
-        if st.button("🔌 断开连接", use_container_width=True):
-            st.session_state.db_qa_service.disconnect()
-            st.session_state.db_connected = False
-            st.rerun()
+                        st.error("❌ 连接失败，请检查配置是否正确")
+    with col2:
+        if st.button("🧪 仅测试连接", use_container_width=True, key="test_conn_btn"):
+            if not db_database or not db_host:
+                st.error("请填写主机地址和数据库名")
+            else:
+                with st.spinner("测试中..."):
+                    try:
+                        from src.database.connector import DBConnector
+                        test_conn = DBConnector(
+                            host=db_host,
+                            port=int(db_port),
+                            user=db_user,
+                            password=db_password,
+                            database=db_database,
+                        )
+                        if test_conn.connect():
+                            st.success("✅ 连接测试成功！")
+                            test_conn.disconnect()
+                        else:
+                            st.error("❌ 连接测试失败")
+                    except Exception as e:
+                        st.error(f"❌ 连接失败: {str(e)}")
 
     return db_connected
 

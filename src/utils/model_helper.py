@@ -1,13 +1,16 @@
 """
 模型管理模块
-处理本地模型和API模型的加载、状态管理
+处理本地模型、API模型和Ollama模型的加载、状态管理
 """
 
+import logging
 import streamlit as st
 from pathlib import Path
 
 from config import MODELS_CONFIG, MODELS_DIR
 from src.llm.engine import ModelManager
+
+logger = logging.getLogger(__name__)
 
 
 def get_model_manager():
@@ -32,7 +35,7 @@ def get_available_models() -> dict:
 
 def load_local_model(model_key: str) -> bool:
     """
-    加载本地模型
+    加载本地模型（transformers格式）
 
     Args:
         model_key: 模型配置key
@@ -111,6 +114,37 @@ def load_api_model(api_key: str, base_url: str, model: str, enable_thinking: boo
         return False
 
 
+def load_ollama_model(base_url: str, model: str) -> bool:
+    """
+    加载Ollama模型
+
+    Args:
+        base_url: Ollama服务地址
+        model: 模型名称
+
+    Returns:
+        bool: 加载是否成功
+    """
+    model_manager = get_model_manager()
+
+    with st.spinner(f"正在连接Ollama: {model}..."):
+        success = model_manager.load_ollama_model(
+            base_url=base_url.strip(),
+            model=model,
+        )
+
+    if success:
+        st.session_state.model_loaded = True
+        st.session_state.current_model_key = model
+        st.session_state.engine_type = "ollama"
+        return True
+    else:
+        st.session_state.model_loaded = False
+        st.session_state.current_model_key = None
+        st.session_state.engine_type = None
+        return False
+
+
 def unload_model():
     """卸载当前模型"""
     model_manager = get_model_manager()
@@ -138,7 +172,12 @@ def get_model_status() -> dict:
     engine_type = model_manager.get_engine_type()
     model_key = model_manager.get_current_model_key()
 
-    is_loaded = engine is not None and engine.is_loaded()
+    is_loaded = False
+    if engine is not None:
+        try:
+            is_loaded = engine.is_loaded()
+        except Exception as e:
+            logger.error(f"检查engine状态时出错: {e}")
 
     model_name = "未知"
     if is_loaded:
@@ -146,6 +185,8 @@ def get_model_status() -> dict:
             model_name = MODELS_CONFIG.get(model_key, {}).get("name", model_key)
         elif engine_type == "api":
             model_name = model_key or "API模型"
+        elif engine_type == "ollama":
+            model_name = f"Ollama: {model_key}"
 
     return {
         "is_loaded": is_loaded,

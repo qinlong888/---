@@ -508,6 +508,45 @@ class ModelManager:
             n_gpu_layers=model_config.get("n_gpu_layers", 0),
         )
 
+    def load_ollama_model(
+        self,
+        base_url: str = "http://localhost:11434",
+        model: str = "qwen2.5:0.5b",
+        **kwargs
+    ) -> bool:
+        """
+        加载Ollama模型
+
+        Args:
+            base_url: Ollama服务地址
+            model: 模型名称
+            **kwargs: 其他参数
+
+        Returns:
+            bool: 加载是否成功
+        """
+        from src.llm.ollama_engine import OllamaEngine
+
+        if self._current_engine is not None:
+            if hasattr(self._current_engine, 'unload_model'):
+                self._current_engine.unload_model()
+
+        self._current_engine = OllamaEngine(
+            base_url=base_url,
+            model=model,
+            **kwargs
+        )
+
+        if self._current_engine.is_loaded():
+            self._current_model_key = model
+            self._engine_type = "ollama"
+            return True
+        else:
+            self._current_engine = None
+            self._current_model_key = None
+            self._engine_type = None
+            return False
+
     def unload(self):
         """卸载当前引擎"""
         if self._current_engine is not None:

@@ -1,4 +1,4 @@
-# DESIGN - 智能问数系统
+# DESIGN - 智能问数系统（v3.0 重构版）
 
 ## 1. 系统架构
 
@@ -8,226 +8,207 @@
 ┌─────────────────────────────────────────────────────────────┐
 │                      Streamlit Web UI                       │
 │  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐       │
-│  │ 智能对话  │ │ 文档问答  │ │ 数据库问答│ │ 模型管理  │       │
-│  └──────────┘ └──────────┘ └──────────┘ └──────────┘         │
+│  │ 智能对话  │ │ 模型管理  │ │ 数据库连接│ │ 问答设置  │       │
+│  │ 流式输出  │ │ 中断控制  │ │ 历史管理  │ │ 参数调节  │       │
+│  │ 超时保护  │ │ 状态同步  │ │ 自动重连  │ │ 增强验证  │       │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────┘       │
 └─────────────────────────────────────────────────────────────┘
                               │
                               ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                       核心服务层                             │
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐       │
-│  │ ChatService  │  │ DocService   │  │ DBService    │       │
-│  │  对话服务    │  │  文档服务    │  │  数据库服务   │       │
+│  │ DBQAService  │  │ ModelManager │  │ ConfigManager│       │
+│  │  数据库问答   │  │  模型管理器   │  │  配置管理    │       │
+│  │  流式查询     │  │  三引擎切换   │  │  持久化存储   │       │
+│  │  Schema缓存   │  │              │  │              │       │
+│  │  多表检索     │  │              │  │              │       │
+│  │  数据试探     │  │              │  │              │       │
 │  └──────────────┘  └──────────────┘  └──────────────┘       │
 └─────────────────────────────────────────────────────────────┘
                               │
                               ▼
 ┌─────────────────────────────────────────────────────────────┐
-│                       基础设施层                              │
+│                       引擎层                                │
 │  ┌────────────┐ ┌────────────┐ ┌────────────┐             │
-│  │ LLM Engine │ │ Vector DB  │ │ Embedding   │             │
-│  │ llama.cpp  │ │   FAISS    │ │  Model      │             │
+│  │ LLMEngine  │ │ APIEngine  │ │OllamaEngine│             │
+│  │ transformers│ │ OpenAI API │ │ Ollama API │             │
+│  │ 本地推理    │ │ 硅基流动等  │ │ 本地Ollama │             │
 │  └────────────┘ └────────────┘ └────────────┘             │
-│  ┌────────────┐ ┌────────────┐ ┌────────────┐             │
-│  │ Doc Parser │ │ DB Connector│ │ Config    │             │
-│  └────────────┘ └────────────┘ └────────────┘             │
+│  ┌────────────┐ ┌────────────┐                             │
+│  │DBConnector │ │ Config     │                             │
+│  │ MySQL      │ │ Manager    │                             │
+│  │ 自动重连    │ │            │                             │
+│  └────────────┘ └────────────┘                             │
 └─────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 2. 技术选型
+## 2. v3.0 重构变更
 
-### 2.1 小模型列表（2026年最新，支持ModelScope下载）
+### 2.1 核心重构项
 
-| 模型名称 | 参数量 | 显存需求 | 适用场景 | ModelScope ID |
-|---------|--------|---------|---------|---------------|
-| Qwen3.5-0.8B | 0.8B | <1GB | 嵌入式设备/IoT/手机 | Qwen/Qwen3.5-0.8B |
-| Qwen3-0.6B-FP8 | 0.6B | ~2GB | CPU推理/低功耗 | Qwen/Qwen3-0.6B-FP8 |
-| Qwen2.5-0.5B-Instruct | 0.5B | ~1.5GB | 边缘设备/极致轻量 | Qwen/Qwen2.5-0.5B-Instruct |
-| minimind-3v-moe | ~3B MoE | ~4GB | 中文轻量推理 | minimind-3v-moe |
-| huihui-MoE-0.8B-2E | 0.8B MoE | ~2GB | 高效推理 | huihui-ai/Huihui-MoE-0.8B-2E |
+| 重构项 | 变更前 | 变更后 |
+|--------|--------|--------|
+| db_qa.py 代码冗余 | 流式/非流式80%重复代码 | 抽取 `_stream_engine_call`/`_stream_generate_sql`/`_stream_generate_answer` 公共方法 |
+| Schema获取 | 每次查询重新获取 | 添加5分钟TTL缓存 |
+| 增强验证模式 | 简单LLM验证 | 多表联合检索 + 数据试探分析 + 反向验证 + 重试修正 |
+| 状态管理 | 回答完成后仍显示"思考中" | `generation_start_time` 超时保护 + `_check_stale_generation_state` 自动恢复 |
+| UI布局 | 固定输入框遮挡消息 | 添加 `padding-bottom: 100px` 防遮挡 |
+| 数据库连接 | 断开后无重连 | `_ensure_connection()` 自动重连（3次重试） |
+| chat.py | 6个未使用的占位符函数 | 精简为2个核心函数 |
+| session_state | 无状态一致性检查 | `_sync_model_state` + `_check_stale_generation_state` |
 
-### 2.2 技术栈
+### 2.2 新增功能
 
-| 组件 | 技术方案 | 说明 |
-|------|---------|------|
-| Web框架 | Streamlit | Python原生，快速开发 |
-| LLM推理 | llama-cpp-python | 支持GGUF量化模型，CPU推理 |
-| 嵌入模型 | sentence-transformers | 本地计算向量 |
-| 向量存储 | FAISS | 内存向量库，快速检索 |
-| 文档解析 | LangChain + PyPDF2 + python-docx | PDF/Word/TXT解析 |
-| 数据库 | SQLAlchemy + PyMySQL | MySQL连接 |
-| 模型下载 | modelscope | 国内镜像高速下载 |
-
----
-
-## 3. 模块设计
-
-### 3.1 LLM引擎模块 (src/llm/engine.py)
-
-**职责**：封装llama-cpp-python，提供统一的模型加载和推理接口
-
-**核心接口**：
-```python
-class LLMEngine:
-    def __init__(self, model_path: str, n_ctx: int = 2048, n_threads: int = 4)
-    def load_model(self) -> bool
-    def generate(self, prompt: str, max_tokens: int = 512, temperature: float = 0.7) -> str
-    def chat(self, messages: List[Dict], **kwargs) -> str
-    def stream_generate(self, prompt: str, **kwargs) -> Generator
-```
-
-### 3.2 嵌入模块 (src/embedding/embedder.py)
-
-**职责**：文本向量化，支持sentence-transformers
-
-**核心接口**：
-```python
-class Embedder:
-    def __init__(self, model_name: str = "paraphrase-multilingual-MiniLM-L12-v2")
-    def embed(self, text: str) -> List[float]
-    def embed_documents(self, texts: List[str]) -> List[List[float]]
-```
-
-### 3.3 向量存储模块 (src/vectorstore/faiss_store.py)
-
-**职责**：FAISS向量索引管理
-
-**核心接口**：
-```python
-class FAISSStore:
-    def __init__(self, embedding_dim: int = 384)
-    def add_documents(self, texts: List[str], embeddings: List[List[float]])
-    def similarity_search(self, query_embedding: List[float], k: int = 4) -> List[str]
-    def save(self, index_path: str)
-    def load(self, index_path: str)
-```
-
-### 3.4 文档解析模块 (src/document/parser.py)
-
-**职责**：解析PDF/Word/TXT文档
-
-**核心接口**：
-```python
-class DocumentParser:
-    def parse(self, file_path: str) -> str
-    def parse_pdf(self, file_path: str) -> str
-    def parse_docx(self, file_path: str) -> str
-    def parse_txt(self, file_path: str) -> str
-    def chunk_text(self, text: str, chunk_size: int = 500, overlap: int = 50) -> List[str]
-```
-
-### 3.5 数据库服务模块 (src/database/connector.py)
-
-**职责**：MySQL数据库连接和查询
-
-**核心接口**：
-```python
-class DBConnector:
-    def __init__(self, host: str, port: int, user: str, password: str, database: str)
-    def connect(self) -> bool
-    def execute_query(self, sql: str) -> List[Dict]
-    def get_schema(self) -> Dict
-    def natural_language_to_sql(self, nl_query: str, schema: Dict) -> str
-```
+| 功能 | 描述 |
+|------|------|
+| 多表联合检索 | `_detect_relevant_tables()` 基于问题关键词+字段名匹配+行数统计评分排序 |
+| 数据试探分析 | `_probe_table_data()` 对数值/文本/日期列进行MIN/MAX/AVG/DISTINCT分析 |
+| Schema缓存 | `_schema_cache` + `_schema_cache_time` + `SCHEMA_CACHE_TTL=300s` |
+| 生成超时保护 | `GENERATION_TIMEOUT=180s`，超时自动重置状态 |
+| 自动重连 | `_ensure_connection()` 3次重试 + 1秒间隔 |
+| 行数统计 | Schema信息中包含每表行数，辅助LLM理解数据规模 |
 
 ---
 
-## 4. 服务层设计
+## 3. 增强验证模式设计
 
-### 4.1 对话服务 (src/services/chat.py)
-
-**职责**：管理对话上下文，调用LLM生成回复
-
-### 4.2 文档问答服务 (src/services/doc_qa.py)
-
-**职责**：文档上传、向量索引构建、检索增强问答
-
-### 4.3 数据库问答服务 (src/services/db_qa.py)
-
-**职责**：自然语言转SQL，查询结果解释
-
----
-
-## 5. Web界面设计
-
-### 5.1 页面结构
-
-| 页面 | 路由 | 功能 |
-|------|------|------|
-| 智能对话 | / | 单轮/多轮对话，流式输出 |
-| 文档问答 | /文档问答 | 上传文档，基于文档问答 |
-| 数据库问答 | /数据库问答 | 连接数据库，自然语言查询 |
-
-### 5.2 模型管理
-
-- 模型列表配置（预置5个推荐模型）
-- 一键下载模型到本地
-- 模型切换（重启引擎加载新模型）
-- 模型状态显示（已加载/未加载）
-
----
-
-## 6. 数据流设计
-
-### 6.1 对话流程
+### 3.1 流程
 
 ```
-用户输入 → 构建Prompt(含历史) → LLM推理 → 流式输出 → 显示回复
+用户输入
+  ↓
+1. 相关表检测 → _detect_relevant_tables()
+   基于问题关键词匹配表名/字段名，按相关性评分排序
+  ↓
+2. 数据试探 → _probe_table_data()
+   对相关表进行数值统计/文本值域/日期范围分析
+   将分析结果注入Schema信息
+  ↓
+3. SQL生成 → _stream_generate_sql()
+   带有相关表提示和试探数据的增强Prompt
+  ↓
+4. SQL执行 → execute_query()
+  ↓
+5. 反向验证 → _verify_result()
+   LLM检查结果是否正确回答问题
+   空结果直接判定验证失败
+  ↓
+6. 验证通过？ → 是 → 生成回答
+            → 否 → 反馈修正 → 回到步骤3（最多重试2次）
+  ↓
+7. 生成回答 → _stream_generate_answer()
 ```
 
-### 6.2 文档问答流程
-
-```
-上传文档 → 文档解析 → 文本分块 → 向量化 → 存储FAISS
-                                                    ↓
-用户问题 → 向量化 → 相似检索 → 构建RAG Prompt → LLM生成 → 返回答案
-```
-
-### 6.3 数据库问答流程
-
-```
-用户问题 → 获取DB Schema → 构建Prompt → LLM生成SQL → 执行SQL → 解释结果 → 返回
-```
-
----
-
-## 7. 配置管理
-
-### 7.1 配置文件结构
+### 3.2 相关表检测算法
 
 ```python
-# config/settings.py
-MODELS_CONFIG = {
-    "qwen3.5-0.8b": {
-        "name": "Qwen3.5-0.8B",
-        "model_id": "Qwen/Qwen3.5-0.8B",
-        "file_name": "qwen3.5-0.8b-instruct.gguf",
-        "n_ctx": 2048,
-        "memory_required": "1GB"
-    },
-    # ... 更多模型
-}
+评分规则：
+- 表名完整匹配问题: +5.0
+- 表名子词匹配问题: +3.0
+- 表名前缀匹配问题: +1.5
+- 字段名子词匹配问题: +1.0
+- 表有数据(行数>0): +0.5
+
+排序: 按总分降序
+输出: 取前5个相关表
+```
+
+### 3.3 数据试探分析
+
+```python
+数值列: SELECT MIN(col), MAX(col), AVG(col) FROM table
+文本列: SELECT DISTINCT col FROM table LIMIT 10
+日期列: SELECT MIN(col), MAX(col) FROM table
 ```
 
 ---
 
-## 8. 错误处理策略
+## 4. 状态管理设计
 
-| 错误类型 | 处理方式 |
-|---------|---------|
-| 模型文件不存在 | 提示下载，提供下载链接 |
-| 模型加载失败 | 显示详细错误，建议更换模型 |
-| 文档解析失败 | 提示支持格式，返回友好错误 |
-| 数据库连接失败 | 提示检查配置，提供重试 |
-| 内存不足 | 建议使用更小模型，清理资源 |
+### 4.1 生成状态生命周期
+
+```
+空闲状态 (is_generating=False)
+  ↓ 用户提交问题
+生成中 (is_generating=True, generation_start_time=now)
+  ↓ 流式事件循环
+完成/出错/中断 → finally块重置状态
+  ↓
+空闲状态 (is_generating=False, generation_start_time=0)
+```
+
+### 4.2 超时保护
+
+- `GENERATION_TIMEOUT = 180s`
+- 每次 `init_session_state()` 检查 `is_generating` 且 `generation_start_time` 超时
+- 超时后自动重置所有生成状态
+
+### 4.3 状态一致性检查
+
+- `_sync_model_state()`: 同步 session_state 与实际引擎状态
+- 引擎已卸载但 session_state 显示已加载 → 自动修正
+- 引擎已加载但 session_state 未记录 → 自动同步
 
 ---
 
-## 9. 性能优化
+## 5. 数据库连接优化
 
-- 模型量化（Q4_K_M中等量化，平衡速度与效果）
-- 向量缓存（避免重复计算）
-- 对话历史限制（保留最近10轮）
-- 文档分块大小限制（单文档最大10MB）
+### 5.1 自动重连
+
+```python
+_ensure_connection():
+  1. 检查 is_connected() → True → 返回
+  2. 尝试重连 → MAX_RECONNECT_ATTEMPTS=3次
+  3. 每次间隔 RECONNECT_DELAY=1秒
+  4. 全部失败 → 抛出 RuntimeError
+```
+
+### 5.2 超时控制
+
+```python
+pymysql.connect():
+  connect_timeout=10s
+  read_timeout=30s
+  write_timeout=30s
+```
+
+---
+
+## 6. 流式输出设计
+
+### 6.1 流式事件协议（v3.0扩展）
+
+```python
+{"type": "thinking",    "data": "思考内容（累积）"}
+{"type": "verification","data": [{"attempt", "sql", "results_count", "is_valid", "feedback"}]}
+{"type": "sql",         "data": "生成的SQL语句"}
+{"type": "results",     "data": [{"col": "val"}, ...]}
+{"type": "answer",      "data": "回答内容（累积）"}
+{"type": "error",       "data": "错误信息"}
+{"type": "sql_done",    "data": {"sql", "results", "reasoning_content"}}
+{"type": "answer_done", "data": {"answer", "reasoning_content"}}
+{"type": "done",        "data": {"sql", "results", "answer", "reasoning_content", "verification"}}
+```
+
+### 6.2 公共方法抽取
+
+```python
+_stream_engine_call()    # 统一流式引擎调用，消除APIEngine/OllamaEngine/LLMEngine重复代码
+_stream_generate_sql()   # 流式SQL生成（含安全检查和执行）
+_stream_generate_answer() # 流式回答生成
+```
+
+---
+
+## 7. 安全策略
+
+- SQL安全检查：只允许SELECT，禁止DDL/DML
+- 禁止SQL注释和多语句
+- 禁止危险关键字（INSERT/UPDATE/DELETE/DROP/ALTER/CREATE/TRUNCATE/GRANT/REVOKE等）
+- API Key密码输入框
+- 数据库密码密码输入框
+- 敏感配置文件不入版本控制
+- 生成超时保护（180s）
